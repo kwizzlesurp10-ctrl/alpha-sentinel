@@ -48,11 +48,27 @@ class RevenueLedger:
         self.rows.clear()
 
 
+import asyncio
+
+
 class ReplayStore:
     """Idempotency: a replayed PAYMENT-SIGNATURE must not re-credit revenue."""
 
     def __init__(self) -> None:
         self._by_signature: dict[str, dict[str, Any]] = {}
+        self._locks: dict[str, asyncio.Lock] = {}
+        self._global_lock: asyncio.Lock | None = None
+
+    def _get_global_lock(self) -> asyncio.Lock:
+        if self._global_lock is None:
+            self._global_lock = asyncio.Lock()
+        return self._global_lock
+
+    async def get_lock(self, signature: str) -> asyncio.Lock:
+        async with self._get_global_lock():
+            if signature not in self._locks:
+                self._locks[signature] = asyncio.Lock()
+            return self._locks[signature]
 
     def get(self, signature: str) -> dict[str, Any] | None:
         return self._by_signature.get(signature)
@@ -62,6 +78,7 @@ class ReplayStore:
 
     def clear(self) -> None:
         self._by_signature.clear()
+        self._locks.clear()
 
 
 revenue_ledger = RevenueLedger()
@@ -186,7 +203,7 @@ def _resource_server():
     return server
 
 
-async def verify_and_settle(signature: str, challenge: str) -> dict[str, Any]:
+async def verify_and_settle(signature: str, challenge: str | None = None) -> dict[str, Any]:
     """Verify then settle. Never raise into the HTTP handler (malformed → 402)."""
     try:
         from x402.http import (
@@ -195,11 +212,26 @@ async def verify_and_settle(signature: str, challenge: str) -> dict[str, Any]:
         )
 
         payload = decode_payment_signature_header(signature)
-        decoded = decode_payment_required_header(challenge)
-        accepts = list(getattr(decoded, "accepts", []) or [])
-        if not accepts:
-            raise ValueError("no accepts in PAYMENT-REQUIRED")
-        requirements = accepts[0]
+        requirements = None
+        if challenge:
+            try:
+                decoded = decode_payment_required_header(challenge)
+                accepts = list(getattr(decoded, "accepts", []) or [])
+                if accepts:
+                    requirements = accepts[0]
+            except Exception as exc:
+                log.warning("challenge decode failed, falling back: %s", exc)
+
+        if requirements is None:
+            requirements = getattr(payload, "accepted", None)
+
+        if requirements is None:
+            pay_to = pay_to_address()
+            if pay_to:
+                requirements = build_local_requirements(pay_to=pay_to)
+
+        if not requirements:
+            raise ValueError("no accepts in PAYMENT-REQUIRED or PAYMENT-SIGNATURE")
     except Exception as exc:
         log.warning("payment decode failed: %s", exc)
         return {

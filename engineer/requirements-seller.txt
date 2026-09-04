@@ -1,0 +1,4 @@
+# Seller-only HTTP 402 host. Do not install telegram/bot deps on the public box.
+fastapi
+uvicorn[standard]
+x402>=2

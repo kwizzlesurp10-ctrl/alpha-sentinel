@@ -7,8 +7,23 @@ only and must never hold a spend private key.
 from __future__ import annotations
 
 import logging
+import os
+import sys
+from pathlib import Path
+
+_curr_dir = Path(__file__).resolve().parent
+if (_curr_dir / "snapshot.py").exists():
+    if str(_curr_dir) not in sys.path:
+        sys.path.insert(0, str(_curr_dir))
+else:
+    _fallback_path = os.getenv("ENGINEER_MODULE_PATH", "")
+    if _fallback_path:
+        _fallback = Path(_fallback_path)
+        if _fallback.exists() and str(_fallback) not in sys.path:
+            sys.path.insert(0, str(_fallback))
 
 from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from snapshot import live_snapshot, sample_snapshot
@@ -39,6 +54,15 @@ app = FastAPI(
 )
 
 EXPOSE_HEADERS = "PAYMENT-REQUIRED,PAYMENT-RESPONSE"
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=False,
+    allow_methods=["*"],
+    allow_headers=["*"],
+    expose_headers=["PAYMENT-REQUIRED", "PAYMENT-RESPONSE"],
+)
 
 
 def _paid_resource_url() -> str:
@@ -93,14 +117,13 @@ async def volatility_snapshot(request: Request) -> JSONResponse:
             },
         )
 
-    challenge = _challenge_or_unavailable(pay_to)
-    if isinstance(challenge, JSONResponse):
-        return challenge
-
     signature = request.headers.get("PAYMENT-SIGNATURE") or request.headers.get(
         "X-PAYMENT"
     )
     if not signature:
+        challenge = _challenge_or_unavailable(pay_to)
+        if isinstance(challenge, JSONResponse):
+            return challenge
         return JSONResponse(
             status_code=402,
             content={
@@ -122,56 +145,61 @@ async def volatility_snapshot(request: Request) -> JSONResponse:
             },
         )
 
-    prior = replay_store.get(signature)
-    if prior is not None:
+    async with await replay_store.get_lock(signature):
+        prior = replay_store.get(signature)
+        if prior is not None:
+            body = live_snapshot()
+            body["payment_settled"] = True
+            body["already_settled"] = True
+            return JSONResponse(
+                content=body,
+                headers={
+                    "PAYMENT-RESPONSE": encode_receipt(prior),
+                    "Access-Control-Expose-Headers": EXPOSE_HEADERS,
+                },
+            )
+
+        challenge = _challenge_or_unavailable(pay_to)
+        if isinstance(challenge, JSONResponse):
+            return challenge
+        result = await verify_and_settle(signature, challenge)
+        if not result["is_valid"] or not result["payment_settled"]:
+            challenge = _challenge_or_unavailable(pay_to)
+            headers = {"Access-Control-Expose-Headers": EXPOSE_HEADERS}
+            if not isinstance(challenge, JSONResponse):
+                headers["PAYMENT-REQUIRED"] = challenge
+            return JSONResponse(
+                status_code=402,
+                content={
+                    "error": "payment_invalid",
+                    "invalid_reason": result.get("invalid_reason"),
+                    "settlement_error": result.get("settlement_error"),
+                },
+                headers=headers,
+            )
+
+        settlement = result.get("settlement") or {}
+        replay_store.record(signature, settlement)
+        revenue_ledger.record(
+            {
+                "product_id": "volatility-snapshot",
+                "amount": price(),
+                "network": network(),
+                "pay_to": pay_to,
+                "settlement": settlement,
+            }
+        )
+
         body = live_snapshot()
         body["payment_settled"] = True
-        body["already_settled"] = True
+        body["already_settled"] = False
         return JSONResponse(
             content=body,
             headers={
-                "PAYMENT-RESPONSE": encode_receipt(prior),
+                "PAYMENT-RESPONSE": encode_receipt(settlement),
                 "Access-Control-Expose-Headers": EXPOSE_HEADERS,
             },
         )
-
-    result = await verify_and_settle(signature, challenge)
-    if not result["is_valid"] or not result["payment_settled"]:
-        return JSONResponse(
-            status_code=402,
-            content={
-                "error": "payment_invalid",
-                "invalid_reason": result.get("invalid_reason"),
-                "settlement_error": result.get("settlement_error"),
-            },
-            headers={
-                "PAYMENT-REQUIRED": challenge,
-                "Access-Control-Expose-Headers": EXPOSE_HEADERS,
-            },
-        )
-
-    settlement = result.get("settlement") or {}
-    replay_store.record(signature, settlement)
-    revenue_ledger.record(
-        {
-            "product_id": "volatility-snapshot",
-            "amount": price(),
-            "network": network(),
-            "pay_to": pay_to,
-            "settlement": settlement,
-        }
-    )
-
-    body = live_snapshot()
-    body["payment_settled"] = True
-    body["already_settled"] = False
-    return JSONResponse(
-        content=body,
-        headers={
-            "PAYMENT-RESPONSE": encode_receipt(settlement),
-            "Access-Control-Expose-Headers": EXPOSE_HEADERS,
-        },
-    )
 
 
 @app.get("/.well-known/x402")

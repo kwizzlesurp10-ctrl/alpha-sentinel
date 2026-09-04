@@ -46,9 +46,16 @@ def price() -> str:
 
 
 def public_base_url() -> str:
-    return (_env("PUBLIC_BASE_URL", DEFAULT_PUBLIC_BASE) or DEFAULT_PUBLIC_BASE).rstrip(
-        "/"
-    )
+    explicit = _env("PUBLIC_BASE_URL")
+    if explicit:
+        return explicit.rstrip("/")
+    railway = _env("RAILWAY_PUBLIC_DOMAIN")
+    if railway:
+        host = railway.rstrip("/")
+        if host.startswith("http://") or host.startswith("https://"):
+            return host
+        return f"https://{host}"
+    return DEFAULT_PUBLIC_BASE
 
 
 def wallet_configured() -> bool:

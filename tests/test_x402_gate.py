@@ -7,7 +7,13 @@ import base64
 from x402.http import decode_payment_required_header
 
 from snapshot import SAMPLE_PRICE, THRESHOLD
-from x402_config import USDC_BASE_SEPOLIA
+from x402_config import USDC_BASE_SEPOLIA, public_base_url
+
+
+def test_public_base_url_prefers_railway_domain(monkeypatch) -> None:
+    monkeypatch.delenv("PUBLIC_BASE_URL", raising=False)
+    monkeypatch.setenv("RAILWAY_PUBLIC_DOMAIN", "alpha-sentinel.up.railway.app")
+    assert public_base_url() == "https://alpha-sentinel.up.railway.app"
 
 
 def test_health_seller_has_pay_to_and_no_spend_key(client) -> None:
@@ -122,9 +128,8 @@ def test_paid_path_200_with_receipt_after_verify_and_settle(
 
     settlement = {"success": True, "transaction": "0xabc123"}
 
-    async def fake_settle(signature: str, challenge: str) -> dict:
+    async def fake_settle(signature: str, challenge: str | None = None) -> dict:
         assert signature
-        assert challenge
         return {
             "is_valid": True,
             "payment_settled": True,
@@ -157,7 +162,7 @@ def test_replay_same_signature_does_not_double_count_revenue(
     settlement = {"success": True, "transaction": "0xreplay"}
     calls = {"n": 0}
 
-    async def fake_settle(signature: str, challenge: str) -> dict:
+    async def fake_settle(signature: str, challenge: str | None = None) -> dict:
         calls["n"] += 1
         return {
             "is_valid": True,
@@ -180,6 +185,22 @@ def test_replay_same_signature_does_not_double_count_revenue(
     assert "PAYMENT-RESPONSE" in second.headers
     assert calls["n"] == 1
     assert x402_gate.revenue_ledger.count() == 1
+
+
+def test_cors_preflight_and_headers(client) -> None:
+    response = client.options(
+        "/v1/volatility-snapshot",
+        headers={
+            "Origin": "https://example.com",
+            "Access-Control-Request-Method": "GET",
+            "Access-Control-Request-Headers": "PAYMENT-SIGNATURE",
+        },
+    )
+    assert response.status_code == 200
+    assert response.headers.get("access-control-allow-origin") in ["*", "https://example.com"]
+
+    get_resp = client.get("/v1/volatility-snapshot", headers={"Origin": "https://example.com"})
+    assert "PAYMENT-REQUIRED" in get_resp.headers.get("access-control-expose-headers", "")
 
 
 def test_unset_pay_to_returns_503(client, monkeypatch) -> None:
