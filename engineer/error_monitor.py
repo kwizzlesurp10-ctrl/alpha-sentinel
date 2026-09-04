@@ -1,37 +1,44 @@
-import re
 import os
 import subprocess
+from pathlib import Path
 
-LOG_FILE = "/home/keef/alpha-sentinel/engineer/sentinel_logs.log"
-REMEDIATION_LOG = "/home/keef/alpha-sentinel/engineer/remediation_log.md"
-ALERT_WINDOW = "/home/keef/alpha-sentinel/engineer/alert_window.html"
-EMAIL_RECIPIENT = "kwizzlesurp10@gmail.com"
+ENGINEER_DIR = Path(__file__).resolve().parent
+LOG_FILE = ENGINEER_DIR / "sentinel_logs.log"
+REMEDIATION_LOG = ENGINEER_DIR / "remediation_log.md"
+ALERT_WINDOW = ENGINEER_DIR / "alert_window.html"
+EMAIL_RECIPIENT = os.getenv("ALERT_EMAIL", "")
 
 def send_email_alert(subject, body):
-    cmd = f'echo "{body}" | himalaya template send --header "To:{EMAIL_RECIPIENT}" --header "Subject:{subject}"'
+    if not EMAIL_RECIPIENT:
+        return
+    cmd = (
+        f'echo "{body}" | himalaya template send --header "To:{EMAIL_RECIPIENT}" '
+        f'--header "Subject:{subject}"'
+    )
     subprocess.run(cmd, shell=True)
 
+
 def analyze_errors():
-    if not os.path.exists(LOG_FILE):
+    if not LOG_FILE.exists():
         return
 
-    with open(LOG_FILE, "r") as f:
+    with LOG_FILE.open("r", encoding="utf-8") as f:
         logs = f.readlines()
 
     for line in logs:
         if "ERROR" in line or "CRITICAL" in line:
-            # Generate remediation
-            with open(REMEDIATION_LOG, "a") as r:
+            with REMEDIATION_LOG.open("a", encoding="utf-8") as r:
                 r.write(f"## Error Found: {line}\n")
                 r.write("- **Hypothesis**: Likely network instability or API key expiration.\n")
                 r.write("- **Action**: Check `TELEGRAM_TOKEN` and connection stability.\n")
-            
-            # Pop standalone notification window
-            # Check return code for failure
-            proc = subprocess.Popen(["xdg-open", ALERT_WINDOW])
+
+            proc = subprocess.Popen(["xdg-open", str(ALERT_WINDOW)])
             if proc.wait() != 0:
                 print("Pop-up failed. Sending email alert...")
-                send_email_alert("Alpha Sentinel Critical Alert", f"Error detected: {line}\nRemediation: Check /home/keef/alpha-sentinel/engineer/remediation_log.md")
+                send_email_alert(
+                    "Alpha Sentinel Critical Alert",
+                    f"Error detected: {line}\nRemediation: Check {REMEDIATION_LOG}",
+                )
             
             print("Remediation suggestion generated and ALERT attempted.")
 

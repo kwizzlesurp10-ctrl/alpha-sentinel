@@ -4,3 +4,7 @@ httpx
 pandas
 psutil
 gitpython
+fastapi
+uvicorn
+x402>=2
+pytest

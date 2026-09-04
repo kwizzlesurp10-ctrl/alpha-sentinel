@@ -1,6 +1,7 @@
+import logging
 import os
 import subprocess
-import logging
+from pathlib import Path
 
 logging.basicConfig(level=logging.INFO)
 
@@ -14,9 +15,10 @@ def deploy_factory():
     
     try:
         # Use npx vercel for robust project building and deployment
+        repo_root = Path(__file__).resolve().parent.parent
         result = subprocess.run(
             ["npx", "vercel", "--token", token, "--prod", "--yes"],
-            cwd="/home/keef/alpha-sentinel",
+            cwd=str(repo_root),
             capture_output=True,
             text=True,
             check=True

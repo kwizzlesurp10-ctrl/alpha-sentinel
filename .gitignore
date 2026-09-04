@@ -1,1 +1,7 @@
 .vercel
+__pycache__/
+.pytest_cache/
+.env
+cost_log.md
+_test_cost_log.md
+

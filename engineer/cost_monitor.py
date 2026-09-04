@@ -1,14 +1,17 @@
 import logging
 import random
+from pathlib import Path
 
-COST_LOG = "/home/keef/alpha-sentinel/engineer/cost_log.md"
-DAILY_BUDGET = 5.0  # USD
+ENGINEER_DIR = Path(__file__).resolve().parent
+COST_LOG = ENGINEER_DIR / "cost_log.md"
+DAILY_BUDGET = 5.0  # USD (simulated API spend — not an x402 rail)
+
 
 def monitor_costs():
     # Simulate usage (in a real scenario, fetch usage from APIs)
     usage = random.uniform(0.1, 0.8)
-    
-    with open(COST_LOG, "a") as f:
+
+    with COST_LOG.open("a", encoding="utf-8") as f:
         f.write(f"Usage tracked: ${usage:.2f}\n")
     
     if usage > 0.7:
